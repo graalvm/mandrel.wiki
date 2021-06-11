@@ -1,6 +1,6 @@
 Welcome to the mandrel wiki!
 
-# Community support matrix
+# Community compatibility matrix
 
 The community version matrix is subject to change at any time.
 
