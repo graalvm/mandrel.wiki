@@ -22,3 +22,26 @@ The community version matrix is subject to change at any time.
 |2.2.x |20.3.x.x +
 21.2.x.x
 |===
+
+== Mandrel's Conventions
+
+Mandrel being a downstream of the GraalVM project follows a different but tightly coupled branching and versioning scheme. The scheme we follow has been discussed in https://github.com/graalvm/mandrel/issues/39, https://github.com/graalvm/mandrel/issues/40, and https://github.com/graalvm/mandrel/issues/41.
+
+=== Branching scheme
+
+For the branching scheme please consult https://github.com/graalvm/mandrel/blob/default/CONTRIBUTING.md#repository-structure[CONTRIBUTING.md].
+
+=== Tagging scheme
+
+Mandrel releases are based on source code tags following the following scheme:
+
+`mandrel-X.Y.Z.V-suffix` (e.g. `mandrel-21.1.0.0-Final`) where `X.Y.Z` correspond to the graal release this tag is based on (e.g. `21.1.0`), `V` is an incremental number for the different mandrel releases of the `X.Y.Z` graal release, and `suffix` is one of:
+
+* `Alpha`
+* `Beta`
+* `CR`
+* `Final`
+
+=== Release archive naming
+
+The Mandrel release archives are named following a similar scheme to that of upstream GraalVM. That is,  `mandrel-java<X>-<OS>-<AARCH>-<tag>.tar.gz`, e.g., `mandrel-java11-linux-amd64-20.3.3.0-Final.tar.gz`.
