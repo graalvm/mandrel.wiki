@@ -21,6 +21,7 @@ The community version matrix is subject to change at any time.
 21.1.x.x
 |2.2.x |20.3.x.x +
 21.2.x.x
+|2.7.x |21.3.x.x
 |===
 
 == Mandrel's Conventions
