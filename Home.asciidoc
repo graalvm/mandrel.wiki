@@ -22,6 +22,19 @@ The community version matrix is subject to change at any time.
 |2.2.x |20.3.x.x +
 21.2.x.x
 |2.7.x |21.3.x.x
+|2.8.x +
+2.9.x| 21.3.x.x +
+22.0.x.x
+|2.10.x +
+2.11.x | 21.3.x.x +
+22.1.x.x
+|2.12.x +
+2.13.0 -- 2.13.3 +
+2.14.0 | 21.3.x.x +
+22.2.x.x
+| 2.13.4 -- 2.13.x +
+2.14.1 -- 2.14.x +
+2.15.x | 22.3.x.x
 |===
 
 == Mandrel's Conventions
