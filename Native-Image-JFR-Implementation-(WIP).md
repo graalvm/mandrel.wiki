@@ -1,6 +1,6 @@
 # Overview
 
-This document contains notes on how and why various components are implemented. The goal is for this to be a quick reference and good starting point to answer questions about JFR implementation in SubstrateVM. The content of this document will be updated and expand as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. A section may specify a date it is valid as of. This is the date the last edit to the section was made.
+This document contains notes on how and why various components are implemented. The goal is for this to be a quick reference and good starting point to answer questions about JFR implementation in SubstrateVM. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. A section may specify a date it is valid as of. This is the date the last edit to the section was made.
 
 ---
 # Chunks and file format
@@ -56,7 +56,7 @@ These use safepoint checks to decrement a count that approximates a period of ti
 Valid as of jdk21+32 and SVM 23.0.
 
 ### Overview
-In both SVM and openJDK, each carrier thread has its own java-level EventWriter which is shared among all the virtual threads that get mounted on it. This means that when a virtual hread uses the java-level EventWriter, it must update the appropriate members with its own specific data. This is the same situation as in [hotspot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/writers/jfrJavaEventWriter.cpp#L250).
+In both SVM and openJDK, each carrier thread has its own java-level EventWriter which is shared among all the virtual threads that get mounted on it. This means that when a virtual thread uses the java-level EventWriter, it must update the appropriate members with its own specific data. This is the same situation as in [hotspot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/writers/jfrJavaEventWriter.cpp#L250).
 
 When the JFR Java level event buffers run out of space, they are flushed (similar to their native counterparts).  However, unlike for native events, SVM reuses the code that controls when to flush from jdk.jfr.internal.EventWriter.  Flushing, however, takes place in native code, so SVM has its own implementation that does roughly the same thing as in hotspot.
 
@@ -113,7 +113,7 @@ Occasionally the yellow zone of the stack is made available to avoid fatal stack
 # Throttler
 Valid as of As of JDK 21+31
 ### Overview
-Each event that supports sampling is meant to have its own sampler instance. This instance, however, is shared between all threads and thus must be thread safe. For now only jdk.ObjectAllocationSample event allows for sampling, but this can change in the future.
+Each event that supports sampling is meant to have its own sampler instance. This instance, however, is shared between all threads and thus must be thread safe. For now only the jdk.ObjectAllocationSample event allows for sampling, but this can change in the future.
 
 ### Implementation
 Throttling is implemented in a very similar way as in hotspot. Some things have been simplified. This sampler is distinct from the method profiling sampler although some naming may be similar.
