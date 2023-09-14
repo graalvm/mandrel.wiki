@@ -1,0 +1,126 @@
+# Overview
+
+This document contains notes on how and why various components are implemented. The goal is for this to be a quick reference and good starting point to answer questions about JFR implementation in SubstrateVM. The content of this document will be updated and expand as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. A section may specify a date it is valid as of. This is the date the last edit to the section was made.
+
+---
+# Chunks and file format
+Valid as of Aug 23 2023. 
+
+### Overview
+Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are truly independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  Most of the information in this section is true for both java and native mode.
+### Chunk storage
+Chunks are basically just files. These are stored on disk and their filenames are kept in a linked list.
+### Chunk rotation
+Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via JfrRepository system.
+### Metadata
+Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc.
+### JFR type IDs
+JFR typeIDs cannot be reused, even across chunks. These IDs are the unique identifiers assigned to constants in a constant pool (type repository, symbol repository, etc).
+### Dumping snapshots
+Snapshot dumps basically take all the chunk files and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
+
+---
+# Constant pool Repositories
+### Overview
+SubstrateVM stores JFR constant pool data in various “repositories”. There is a method, thread, symbol, type, and stacktrace repository. 
+Alternating Epoch Data
+
+### Synchronization
+Write and read access is protected using a special kind of mutex called a VmMutex.  A VmMutex is essentially a preallocated mutex that does not allow for safepoints when locking and unlocking. It is created during the image build process. It also does not allocate. This is important because much JFR code must be uninterruptible. 
+
+### Data Storage and Unique ID Management
+The constant pool data is kept in an unmanaged memory buffer. This buffer is the same as the JFR event data buffers, only its usage differs. Similar to the JFR event data buffers, a pointer tracks the last written position and a counter is kept to track the number of unflushed entries. This counter also provides the JFR ID for the next constant added to the pool.  When a JFR flush operation or chunk rotation occurs, the unflushed data of the buffer is written to the JFR disk repository and the buffer is reinitialized. When constant data is added to the repository it is written to the buffer in a similar fashion to how event data is written to the event data buffers.
+
+### Deduplication Tables
+The symbol, stacktrace, and method repositories also perform deduplication. This is accomplished by using an unmanaged memory hashtable. This table is protected by the same mutex used to protect the constant pool data buffer described above. Thread and type repositories get deduplication for free and so no table is kept. This is because threads already have an inherent unique identifier (thread ID). Types don’t need deduplication because they are managed separately using a map that is built at image build-time.   
+
+After a chunk rotation the table must be cleared and reset to prepare for the next time it is used. However, the tables must persist through flush operations because flushes are done with respect to the current epoch, not the previous one. If table data is cleared after a flush operation, then successive flushes/rotations risk reusing JFR IDs already assigned during the current epoch (destroy uniqueness). This will corrupt the constant pool data.
+
+---
+# Event Streaming
+### Overview
+The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing operation that allows event streaming to work. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks
+
+### Components
+The consumer part is reused, the producer part is completely reimplemented. There are two parts of the “producer” component that need attention: constant pools and JFR thread local buffers.
+
+---
+# Execution Sampler (method profiling)
+### Overview
+There are two execution samplers available in Native Image JFR, the recurring callback sampler and the async profiler. Prior to the 23.2 release the recurring callback sampler was default. After the 23.2 release, the async profiler is default (commit hash 8e58767f58860fdc73e42ecb23bb3c2e2a8be94e). The async profiler uses the SIGPROF signal. Both eventually report their stackraces through the jdk.ExecutionSample event.
+### Recurring Callback Samplers
+These use safepoint checks to decrement a count that approximates a period of time. Currently this is an issue for the JFR recurring callback method sampler because it results in safepoint bias. This is not an issue for the SIGPROF based sampler. 
+
+---
+# Java-level Event Writers
+Valid as of jdk21+32 and SVM 23.0.
+
+### Overview
+In both SVM and openJDK, each carrier thread has its own java-level EventWriter which is shared among all the virtual threads that get mounted on it. This means that when a virtual hread uses the java-level EventWriter, it must update the appropriate members with its own specific data. This is the same situation as in [hotspot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/writers/jfrJavaEventWriter.cpp#L250).
+
+When the JFR Java level event buffers run out of space, they are flushed (similar to their native counterparts).  However, unlike for native events, SVM reuses the code that controls when to flush from jdk.jfr.internal.EventWriter.  Flushing, however, takes place in native code, so SVM has its own implementation that does roughly the same thing as in hotspot.
+
+If flushing was successful, the current position pointer, max position pointer, committed start position pointer, at the Java level in EventWriter must all be reset. This is partly due to the possibility that a new buffer is now being used (the committed pos pointer would have to be reset though regardless). The validity flag must also be set based on whether enough space was made available due to flushing. These operations happen in both SVM and hotspot. 
+
+### Substitutions
+The java level event writer methods are partially substituted. These methods have gone out of date in the past and caused issues. SVM reuses the openJDK constructor method but substitutes all the java event writer code in hotspot. 
+
+### OpenJDK
+Creation of new event writers is done in C++ code in hotspot. Creation of new event writers is done lazily when the current thread’s event writer is gotten. If one does not exist or if the TIDs don’t match (in the case of threads) then a new one is created, or the current one is updated respectively. 
+
+---
+# Mirror / Java Level events
+### Overview
+Most of these events we get “for free” from openJDK. They must be reimplemented only if the corresponding emission site in openJDK has been substituted. In which case the mirror event must be substituted as a target class and then used to instrument the appropriate code in SVM.  
+Old object sampler
+TODO
+
+---
+# Periodic Events
+Valid as of JDK 21+34 (Aug 22 2023)
+### Overview 
+Periodic events are implemented at the Java level by defining two custom events EndChunkNativePeriodicEvents and EveryChunkNativePeriodicEvents.  These events don’t actually ever get written to disk/buffers, and instead are actually used to group together multiple events (which do in fact get used).  They are registered in a start-up hook using FlightRecorder#addPeriodicEvent. 
+
+Periodic events can be of 4 types specifiable via the JFR API annotation ie @Period(value = "endChunk"). The types are “everyChunk”, “beginChunk”, “endChunk”, “period”. Under the hood, there “everychunk” is really just the union of “beginChunk” and “endChunk”.
+
+The java level openJDK infrastructure is reused to periodically emit the events during chunk rotations and recording state changes. See PeriodicEvents#doChunkBegin  PeriodicEvents#doChunkEnd.
+
+---
+# Thread Constant Pool Repository
+Valid as of Aug 29 GraalVM 23.1 and OpenJDK 21
+### Implementation
+Threads are registered when a recording begins, when a thread starts, and when virtual threads are mounted.  Threads must be re-registered when a chunk rotation happens (inside a VM operation). Particular care is taken to account for virtual threads because existing virtual threads may or may not be mounted at the time of chunk rotation.
+
+The thread constant pool is specially handled during chunk rotation. It is only written at chunk rotation (similar to the other pools) if it is dirty (contains new thread data).  This is done for simplicity.
+
+### OpenJDK
+The thread constant pool is written immediately after a new thread is started or any thread related data is changed. This is in the form of a thread checkpoint event. This event may only contain data pertaining to a single thread. This is different from SubstrateVM where thread constant pool data is bundled into a single larger write operation at chunk rotation. 
+
+---
+# Thread locals
+Valid as of GraalVM 23.0
+### Virtual Threads
+Only carrier threads have fast thread locals.  Virtual threads share thread locals, but careful handling must be done so that the data is fresh (ie. when dealing with the Java Event Writer). 
+### JFR Buffers 
+There are JFR hooks that run before and after a thread’s lifetime which set up and tear down its thread locals. Each platform thread has its own Java event buffer and native event buffer. They must be separate because we are reusing the java level infrastructure (EventWriter) and concurrent writes at the Java and native level could destroy each other. Virtual threads can use the JFR buffers of their carrier threads without issue. 
+
+---
+# Stack yellow zone
+
+Occasionally the yellow zone of the stack is made available to avoid fatal stack overflow exceptions in critical VM code (ie monitor code).  This is possible because it is known that there won’t be enough stack allocations to induce a stack overflow. 
+
+---
+# Throttler
+Valid as of As of JDK 21+31
+### Overview
+Each event that supports sampling is meant to have its own sampler instance. This instance, however, is shared between all threads and thus must be thread safe. For now only jdk.ObjectAllocationSample event allows for sampling, but this can change in the future.
+
+### Implementation
+Throttling is implemented in a very similar way as in hotspot. Some things have been simplified. This sampler is distinct from the method profiling sampler although some naming may be similar.
+### OpenJDK
+The code resides in the JfrThrottler class as well as the AdaptiveSampler class.  Written in c++ in Hotspot. Uses an adaptive sampling based approach with the concept of “sampling debt”. A rate is specified by the user and it tries to match the rate, it will never exceed it. A windowing scheme utilizes dual alternating windows. If less samples were taken in the previous window than desired to match the specified rate, debt is accrued and will try to be paid off during the current window (more samples will be taken).
+
+---
+# TraceID
+### Implementation
+The JFR TraceID map contains all the JFR traceIDs which are really just the class type IDs reused. The map size is determined during image build and is set to be the highest class type ID in DynamicHub. Each entry in the map is a series of flag bits describing whether the class used in the previous and current epoch. The “used current epoch” bit is set when an event emission puts a class into the event data.
