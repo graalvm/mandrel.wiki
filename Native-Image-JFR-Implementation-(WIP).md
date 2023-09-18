@@ -110,6 +110,10 @@ Only carrier threads have fast thread locals.  Virtual threads share thread loca
 ### JFR Buffers 
 There are JFR hooks that run before and after a thread’s lifetime which set up and tear down its thread locals. Each platform thread has its own Java event buffer and native event buffer. They must be separate because we are reusing the java level infrastructure (EventWriter) and concurrent writes at the Java and native level could destroy each other. Virtual threads can use the JFR buffers of their carrier threads without issue. 
 
+#### Buffer structure and concurrency
+See the diagram below  (copied from Java Monitoring Team Docs). The JFR event buffers are structured such that reading of flushed data and writing of new data can happen safely concurrently. Committed data is flushed from the flushed positon up to the committed position. New data is only written at the write position (which is always after the committed position).
+![image](https://github.com/graalvm/mandrel/assets/35396843/4142fc7e-96ec-4332-809b-edf0b4247791)
+
 ---
 # Stack yellow zone
 
