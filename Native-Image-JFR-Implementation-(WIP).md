@@ -44,7 +44,7 @@ After a chunk rotation the table must be cleared and reset to prepare for the ne
 ---
 # Event Streaming
 ### Overview
-The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing operation that allows event streaming to work. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks. The consumer code runs in a separate thread.
+The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing of incomplete chunks that allows event streaming to work. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks. The consumer code runs in a separate thread.
 ![image](https://github.com/graalvm/mandrel/assets/35396843/0a534088-6328-43fd-a322-16280a8dec54)
 
 ### Components
