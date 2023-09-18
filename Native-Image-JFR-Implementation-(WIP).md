@@ -11,7 +11,12 @@ Events and constant pool data is written to disk (and out of process memory) in 
 ### Chunk storage
 Chunks are basically just files. These are stored on disk and their filenames are kept in a linked list.
 ### Chunk rotation
-Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via JfrRepository system.
+Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via JfrRepository system. Chunk rotation occurs during a safepoint. A safepoint is necessary for multiple reasons:
+1. Thread local JFR buffers must be iterated and flushed to disk
+2. The epoch must advance without the risk of other threads attempting to emit events. Such events would have their data corrupted or divided across epochs. 
+<img src=https://github.com/graalvm/mandrel/assets/35396843/e2af28fd-25a0-4a89-875b-5773015fb1d3 width="600"/>
+
+
 ### Metadata
 Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc.
 ### JFR type IDs
@@ -39,7 +44,8 @@ After a chunk rotation the table must be cleared and reset to prepare for the ne
 ---
 # Event Streaming
 ### Overview
-The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing operation that allows event streaming to work. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks
+The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing operation that allows event streaming to work. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks. The consumer code runs in a separate thread.
+![image](https://github.com/graalvm/mandrel/assets/35396843/0a534088-6328-43fd-a322-16280a8dec54)
 
 ### Components
 The consumer part is reused, the producer part is completely reimplemented. There are two parts of the “producer” component that need attention: constant pools and JFR thread local buffers.
