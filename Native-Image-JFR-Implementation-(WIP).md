@@ -1,6 +1,6 @@
 # Overview
 
-This document contains notes on how and why various components are implemented. It is not the goal of this document to be a complete lesson covering JFR from a high to low level. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The goal is for this to be a quick reference and good starting point to answer such questions. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. A section may specify a date it is valid as of. This is the date the last edit to the section was made.
+This document contains notes on how and why various components are implemented. It is not the goal of this document to be a complete lesson covering JFR from a high to low level. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The goal is for this to be a quick reference and good starting point to answer such questions. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. Each section may have subsections which are written with respect to the parent section. Subsections may not be unique across multiple parent sections. Parent sections are unique and ordered alphabetically.  A section may specify a date it is valid as of. This is the date the last edit to the section was made.
 
 ---
 # Chunks and file format
@@ -43,6 +43,8 @@ After a chunk rotation the table must be cleared and reset to prepare for the ne
 
 ---
 # Event Streaming
+Valid as of Graalvm 23.1 (GraalVM for JDK 21)
+
 ### Overview
 The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing of incomplete chunks that allows event streaming to work. Before event streaming, only completed chunks were written to the JFr disk repository. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks. The consumer code runs in a separate thread.
 
@@ -53,13 +55,24 @@ A note on vocabulary: In the context of JFR data, “flush” can mean two diffe
 ### Flushing (Producer Component)
 The consumer part is reused, the producer part is completely reimplemented. There are two parts of the “producer” component that need attention: constant pools and JFR thread local buffers.
 
-#### Constant pools
-#### Thread Local Buffers
+### Constant pools
+### Thread Local Buffers
 The JFR event data TLBs must be written to disk during the periodic flush operation. In both HotSpot and SubstrateVM writing the TLBs happens outside of a safepoint. In order to write out all the TLBs, the flushing thread must access the TLBs of other threads.  Meddling with thread locals of other threads outside safepoints is inherently dangerous because those other threads may die at any time, resulting in a segfault when their thread locals are accessed. This is why special care must be taken to flush the event buffers.
 
-The solution we chose was to decouple the event buffers from their corresponding thread’s lifetimes. A global linked list of thread-specific event buffers was introduced (this is different than the global ing buffer where events could later be flushed to).  
+The solution we chose was to add a global linked list of thread-specific event buffers (this is different from the global ring buffer where events could later be flushed to). This list solves the problem because each list node can be locked. This prevents races on the buffer. You might be thinking, “why can’t we just lock around the existing thread local buffer?”. Such an approach would result in a circular problem because the lock would now be a thread local which would be unsafe to access. We need to decouple the locking from the lifetime of the thread.  
+
+During a flushing operation, the flushing thread iterates through the list and handles each thread’s event buffer.  Each list node is locked before checking the buffer.  When the owning thread cleans up its event buffer, the same lock must also be acquired.  During a chunk rotation (during a safepoint) writing out the buffers to disk happens the same way, by traversing this list. During a chunk rotation the buffers are actually written to disk, while during a flushing operation, the buffers are instead written to the global buffers (to avoid waiting for IO). 
+
+#### Data Structures
+There is a linked list where each list node is “owned” by a single thread and contains a pointer to its thread local event buffer. There is also a field used for locking.
+<img src=https://github.com/graalvm/mandrel/assets/35396843/1b74ebce-039e-49b6-9dbc-25f1cd442956 width="400"/>
+Nodes are added to the list at the head and list traversal during flushing happens from the head to the tail. This means that adding to the list and traversal can happen concurrently as long as the lock on the head node is acquired before additions are made. 
+
+#### Cleanup
+When a thread exits, its buffer must be cleaned up. This cleanup was automatic when the buffers were stored as thread locals. The clean up happens during a flush/chunk rotation while the linked list is being traversed. At each node of the linked list, the status of the thread is checked. If the thread is no longer alive, the node is unlinked and its memory is freed. When threads exit, they signal that their nodes are ready to be cleaned up by unsetting the node’s JFR buffer pointer. The buffer is also cleaned up at this time. This essentially acts as a dirty flag signaling that the node should be unlinked on the next list traversal (whether that be during a flush or chunk rotation). 
 
 Global event buffers are simpler to write to disk as they don’t belong to specific threads. 
+
 
 ---
 # Execution Sampler (method profiling)
