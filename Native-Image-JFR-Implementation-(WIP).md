@@ -59,9 +59,10 @@ The consumer part is reused, the producer part is completely reimplemented. Ther
 ### Thread Local Buffers
 The JFR event data TLBs must be written to disk during the periodic flush operation. In both HotSpot and SubstrateVM writing the TLBs happens outside of a safepoint. In order to write out all the TLBs, the flushing thread must access the TLBs of other threads.  Meddling with thread locals of other threads outside safepoints is inherently dangerous because those other threads may die at any time, resulting in a segfault when their thread locals are accessed. This is why special care must be taken to flush the event buffers.
 
-The solution we chose was to add a global linked list of thread-specific event buffers (this is different from the global ring buffer where events could later be flushed to). This list solves the problem because each list node can be locked. This prevents races on the buffer. You might be thinking, “why can’t we just lock around the existing thread local buffer?”. Such an approach would result in a circular problem because the lock would now be a thread local which would be unsafe to access. We need to decouple the locking from the lifetime of the thread.  
+The solution we chose was to add a global linked list of thread-specific event buffers (this is different from the global ring buffer where events could later be flushed to). This list solves the problem because each list node can be locked. This prevents races on the buffer. You might be thinking, “why can’t we just lock around the existing thread local buffer?”. Such an approach would result in a circular problem because the lock would now be a thread local which would be unsafe to access. We need to decouple the lifetime of the lock from the lifetime of the thread.  
 
-During a flushing operation, the flushing thread iterates through the list and handles each thread’s event buffer.  Each list node is locked before checking the buffer.  When the owning thread cleans up its event buffer, the same lock must also be acquired.  During a chunk rotation (during a safepoint) writing out the buffers to disk happens the same way, by traversing this list. During a chunk rotation the buffers are actually written to disk, while during a flushing operation, the buffers are instead written to the global buffers (to avoid waiting for IO). 
+During a flushing operation, the flushing thread iterates through the list and handles each thread’s event buffer.  The flushing thread locks each list node before checking its buffer.  When the owning thread cleans up its event buffer, the same lock on the node that holds the pointer to that buffer is acquired.  During a chunk rotation (during a safepoint) writing out the buffers to disk happens the same way, by traversing this list. During a chunk rotation the buffers are actually written to disk, while during a flushing operation, the buffers are instead written to the global buffers (to avoid waiting for IO). 
+ 
 
 #### Data Structures
 There is a linked list where each list node is “owned” by a single thread and contains a pointer to its thread local event buffer. There is also a field used for locking.
@@ -69,9 +70,23 @@ There is a linked list where each list node is “owned” by a single thread an
 Nodes are added to the list at the head and list traversal during flushing happens from the head to the tail. This means that adding to the list and traversal can happen concurrently as long as the lock on the head node is acquired before additions are made. 
 
 #### Cleanup
-When a thread exits, its buffer must be cleaned up. This cleanup was automatic when the buffers were stored as thread locals. The clean up happens during a flush/chunk rotation while the linked list is being traversed. At each node of the linked list, the status of the thread is checked. If the thread is no longer alive, the node is unlinked and its memory is freed. When threads exit, they signal that their nodes are ready to be cleaned up by unsetting the node’s JFR buffer pointer. The buffer is also cleaned up at this time. This essentially acts as a dirty flag signaling that the node should be unlinked on the next list traversal (whether that be during a flush or chunk rotation). 
+When a thread exits, its buffer must be cleaned up. This cleanup was automatic when the buffers were stored as thread locals. The clean up now happens during a flush/chunk rotation while the linked list is being traversed. At each node of the linked list, the status of the thread is checked. If the thread is no longer alive, the node is unlinked and its memory is freed. When threads exit, they signal that their nodes are ready to be cleaned up by unsetting the node’s JFR buffer pointer. The buffer is also cleaned up at this time. This essentially acts as a dirty flag signaling that the node should be unlinked on the next list traversal (whether that be during a flush or chunk rotation). 
 
-Global event buffers are simpler to write to disk as they don’t belong to specific threads. 
+#### Concurrency Summary
+These are the cases where local buffer nodes need to be locked:
+1. Flushing to disk
+2. Thread has died and is cleaning up its buffer
+3. Thread is attempting to promote data in its local buffer to globals
+
+### Global Buffers
+
+Global event buffers are simpler to write to disk as they don’t belong to specific threads. Similar to the local buffers, there is a linked list for global buffers which contains list nodes of the same format. During a flush or chunk rotation this list is iterated and unflushed data is written to disk. The lock must be acquired during a flush to avoid races with working threads that may be trying to promote data from their local buffers to the global buffers.
+
+#### Concurrency Summary
+These are the cases where a global buffer node needs to be locked:
+1. Flushing to disk during a flush point
+2. JFR background recorder thread has woken and is trying to write global buffers to disk
+3. Thread is attempting to promote data in its local buffer to a global buffer
 
 
 ---
