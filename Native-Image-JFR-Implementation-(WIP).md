@@ -161,14 +161,13 @@ Occasionally the yellow zone of the stack is made available to avoid fatal stack
 
 ---
 # Startup
-Valid as of GraalVM 23.1
+Valid as of GraalVM 23.1 and JDK 21
 
-JFR initialization happens in a method called `createJFR()`, this is invoked from OpenJDK java-level code (the method is named the same in OpenJDK and SubstrateVM). The call propagates to SubstrateVM internal JFR code via substitutions where it is handled. This is where the recorder thread is started, the chunkwriter initialized, and where the JFR in flight buffers are set up. The `PlatformRecorder` class is initialized (again) at runtime lazily at the OpenJDK java-level when the first recording is started. While `PlatformRecorder` is initialized, `createJFR()` is called. 
+JFR initialization happens in a method called createJFR(), this is invoked from OpenJDK java-level code (the method is named the same in OpenJDK and SubstrateVM). The call propagates to SubstrateVM internal JFR code via substitutions where it is handled. This is where the recorder thread is started, the chunkwriter initialized, and where the JFR in flight buffers are set up. The PlatformRecorder class is initialized (again) at runtime lazily at the OpenJDK java-level when the first recording is created (not necessarily started. While PlatformRecorder is initialized, createJFR() is called.
 
 During native image build, a startup hook is registered to handle some JFR related bootstrapping tasks. Such tasks include registering periodic events via the JFR API, handling JFR command line arguments, and starting a JFR recording.
 
-Recordings can be started in ways other than via the command line at start up (ie via JMX or JFR API). This means the recording started at program startup may not be the first recording to be started, but it will always start after `createJFR()` is finished.  
-
+Recordings can be created in ways other than via the command line at startup (ie via JMX or JFR API). However a recording created via the SubstrateVM startup hook will always be the first recording to be created and will result in createJFR() being called.
 
 ---
 # Throttler
