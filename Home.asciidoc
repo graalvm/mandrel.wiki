@@ -34,7 +34,10 @@ The community version matrix is subject to change at any time.
 22.2.x.x
 | 2.13.4 -- 2.13.x +
 2.14.1 -- 2.14.x +
-2.15.x -- 3.1.x | 22.3.x.x
+2.15.x +
+2.16.x +
+3.0.x +
+3.1.x | 22.3.x.x
 | 3.2.x +
 3.3.x +
 3.4.x | 23.0.x.x
