@@ -136,7 +136,7 @@ Valid as of Aug 29 GraalVM 23.1 and OpenJDK 21
 ### Implementation
 Threads are registered when a recording begins, when a thread starts, and when virtual threads are mounted.  Threads must be re-registered when a chunk rotation happens (inside a VM operation). Particular care is taken to account for virtual threads because existing virtual threads may or may not be mounted at the time of chunk rotation.
 
-The thread constant pool is specially handled during chunk rotation. It is only written at chunk rotation (similar to the other pools) if it is dirty (contains new thread data).  This is done for simplicity.
+The thread constant pool is specially handled during chunk rotation. It is only written at chunk rotation (similar to the other pools) or at a flushpoint if it is dirty (contains new thread data).  This is done for simplicity.
 
 ### OpenJDK
 The thread constant pool is written immediately after a new thread is started or any thread related data is changed. This is in the form of a thread checkpoint event. This event may only contain data pertaining to a single thread. This is different from SubstrateVM where thread constant pool data is bundled into a single larger write operation at chunk rotation. 
