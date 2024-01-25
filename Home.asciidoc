@@ -41,7 +41,7 @@ The community version matrix is subject to change at any time.
 | 3.2.x +
 3.3.x +
 3.4.x | 23.0.x.x
-| 3.5.x | 23.0.x.x +
+| 3.5.x, 3.6.x | 23.0.x.x +
 23.1.x.x
 |===
 
