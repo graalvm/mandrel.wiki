@@ -8,6 +8,11 @@ Edited March 20 2024.
 
 ### Overview
 Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  Most of the information in this section is true for both java and native mode.
+### Chunk File Format
+Each chunk is fully self-contained and has 4 sections.The event data section is where the core event data goes, the constant pools are where constants are put, and the metadata section describes how the event data section is laid out. The constant pool and metadata sections are required to be able to interpret the event data section.
+
+<img src=https://github.com/graalvm/mandrel/assets/35396843/14d78ab5-1afc-46bb-a4f1-188412e0d50b width=400/>
+
 ### Chunk storage
 Chunks are essentially just compact binary files containing recording data. Chunks are kept in a JFR disk repository while the program is running. On Linux, the repository is in the `/tmp` directory. Chunk filenames are kept in a linked list. Operations involving accessing chunks in the disk repository, determining new chunk filenames, or dumping snapshots can be found in the Java-level JDK code. This code is reused in Native Image. 
 ### Chunk rotation
@@ -36,40 +41,52 @@ Write and read access is protected using a special kind of mutex called a `VmMut
 ### Data Storage and Unique ID Management
 The constant pool data is kept in an unmanaged memory buffer. This buffer is the same as the JFR event data buffers, only its usage differs. Similar to the JFR event data buffers, a pointer tracks the last written position and a counter is kept to track the number of unflushed entries. This counter also provides the JFR ID for the next constant added to the pool. Some constant types do not require a counter to be maintained because they already have an intrinsic ID (thread ID).  When a JFR flush operation or chunk rotation occurs, the unflushed data of the buffer is written to the JFR disk repository and the buffer is reinitialized. When constant data is added to the repository it is written to the buffer in a similar fashion to how event data is written to the event data buffers.
 
-### Deduplication
+### Deduplication of Constants
+#### Deduplication in SubstrateVM
 The symbol, stacktrace, and method repositories also perform deduplication. This is usually accomplished by using an unmanaged memory hashtable. This table is protected by the same mutex used to protect the constant pool data buffer described above. Thread and type repositories get deduplication for free and so no table is kept. This is because threads already have an inherent unique identifier (thread ID). Types don’t need deduplication because they are managed separately using a map that is built at image build-time.   
 
 After a chunk rotation the table must be cleared and reset to prepare for the next time it is used. However, the tables must persist through flush operations because flushes are done with respect to the current epoch, not the previous one. If table data is cleared after a flush operation, then successive flushes/rotations risk reusing JFR IDs already assigned during the current epoch (eliminating uniqueness). This will corrupt the constant pool data.
 
-#### OpenJDK
+#### Deduplication in OpenJDK
 In hotspot, the deduplication is performed by setting JFR specific bits in the metaspace data for the various constant types: Klass/method/classloaders/package. The bit acts as a boolean flag indicating that some event data in a JFR buffer references this constant via a reference ID. Therefore, when it’s time to persist JFR data to disk, only the constants that are actually referenced get written. Even if multiple events reference the same constant, the bit needs to be only flipped once, and later the constant only needs to be written once.
 
 Some constant types don’t have metaspace data so cannot take advantage of the bit flipping scheme. One example of this is stack traces. In such cases a look-up table is instead used to track and deduplicate usages of each constant. 
 
 SubstrateVM is different from Hotspot because it doesn’t have a metaspace. Therefore the metaspace data bit tagging scheme used by hotspot doesn’t translate to Native Image. Instead, we can only use the look-up table approach for our constant pools. 
 
+### Thread Constant Pool Repository
+#### SubstrateVM Implementation
+Threads are registered when a recording begins, when a thread starts, and when virtual threads are mounted.  Threads must be re-registered when a chunk rotation happens (inside a VM operation) so that thread data can be made available in the new self-contained chunk. Particular care is taken to account for virtual threads because existing virtual threads may or may not be mounted at the time of chunk rotation, so we must do more than simply re-register all mounted threads.
+
+The thread constant pool is specially handled during chunk rotation. It is only written at chunk rotation (similar to the other pools) or at a flushpoint if it is dirty (contains new thread data). This is done for simplicity.
+
+#### OpenJDK Implementation
+The thread constant pool is written immediately after a new thread is started or any thread related data is changed. This is in the form of a thread checkpoint event. This event may only contain data pertaining to a single thread. This is different from SubstrateVM where thread constant pool data is bundled into a single large write operation at chunk rotations and flush points. 
 
 ---
 # Event Streaming
-Valid as of Graalvm 23.1 (GraalVM for JDK 21)
+Edited March 20 2024
 
 ### Overview
-The following information is true for both Java and native mode. Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs and allows for safe periodic flushing of the JFR buffers and constant pools to the JFR repo on disk. It’s this flushing of incomplete chunks that allows event streaming to work. Before event streaming, only completed chunks were written to the JFr disk repository. The consumer part is the code that can be invoked from the application level to actually periodically check and parse the fresh data in the disk repo and trigger the necessary callbacks. The consumer code runs in a separate thread.
+Event streaming can be thought of as having a “producer” and “consumer” component. The producer part is the code that performs periodic flushing of the JFR buffers and constant pools to the JFR chunk repository on disk. It is this flushing of data to open/active chunks that allows event streaming to work. Before event streaming, only completed chunks were written/read from the JFR disk repository. This meant that a JFR snapshot file needed to be compiled in order to access the JFR recording data. This can be slow and has overhead. The consumer part of event streaming is the code that can be invoked from the application level to periodically parse the fresh chunk data in the disk repository and trigger callbacks. The consumer code runs in a separate thread.
+
+In SubstrateVM, the producer component has been re-implemented. This is necessary because in OpenJDK, the producer code is tightly coupled to Hotspot. The consumer code is at the Java-level in the JDK, and is reused by Native Image.
 
 A note on vocabulary: In the context of JFR data, “flush” can mean two different things. Flushing from local event buffer to global ring buffer or flushing from in-memory buffers (local or global) to disk repository. In this section “flush” means flushing/writing to disk. 
 
 ![image](https://github.com/graalvm/mandrel/assets/35396843/0a534088-6328-43fd-a322-16280a8dec54)
 
 ### Flushing (Producer Component)
-The consumer part is reused, the producer part is completely reimplemented. There are two parts of the “producer” component that need attention: constant pools and JFR thread local buffers.
+There are two parts of the “producer” component that will be explained below: handling constant pools and handling JFR thread local buffers.
 
 ### Constant pools
-### Thread Local Buffers
-The JFR event data TLBs must be written to disk during the periodic flush operation. In both HotSpot and SubstrateVM writing the TLBs happens outside of a safepoint. In order to write out all the TLBs, the flushing thread must access the TLBs of other threads.  Meddling with thread locals of other threads outside safepoints is inherently dangerous because those other threads may die at any time, resulting in a segfault when their thread locals are accessed. This is why special care must be taken to flush the event buffers.
+// TODO
+### Flushing JFR Thread Local Buffers
+The event data in JFR TLBs must be written to disk during the periodic flush operation. In both HotSpot and SubstrateVM writing the TLBs happens outside of a safepoint. In order to write out all the TLBs, the flushing thread must access the TLBs of other threads.  Accessing the thread locals of other threads outside safepoints is dangerous because those other threads may die at any time, resulting in a segfault when their thread locals are accessed. This is why special care must be taken to flush the event buffers.
 
-The solution we chose was to add a global linked list of thread-specific event buffers (this is different from the global ring buffer where events could later be flushed to). This list solves the problem because each list node can be locked. This prevents races on the buffer. You might be thinking, “why can’t we just lock around the existing thread local buffer?”. Such an approach would result in a circular problem because the lock would now be a thread local which would be unsafe to access. We need to decouple the lifetime of the lock from the lifetime of the thread.  
+The solution we chose was to add a global linked list of thread-specific event buffers (this is different from the global ring buffer where events could later be promoted to). This list solves the problem because each list node can be locked. This prevents races on the buffer. You might be thinking, “why can’t we just lock around the existing thread local buffer?”. Such an approach would result in a circular problem because the lock would now be a thread local which would be unsafe to access. We need to decouple the lifetime of the lock from the lifetime of the thread.  
 
-During a flushing operation, the flushing thread iterates through the list and handles each thread’s event buffer.  The flushing thread locks each list node before checking its buffer.  When the owning thread cleans up its event buffer, the same lock on the node that holds the pointer to that buffer is acquired.  During a chunk rotation (during a safepoint) writing out the buffers to disk happens the same way, by traversing this list. During a chunk rotation the buffers are actually written to disk, while during a flushing operation, the buffers are instead written to the global buffers (to avoid waiting for IO). 
+During a flushing operation, the flushing thread iterates through the list and handles each thread’s event buffer. The flushing thread locks each list node before checking its buffer. Before exiting, the owning thread cleans up its event buffer and the same lock on the node that holds the pointer to that buffer is acquired.  During a chunk rotation (during a safepoint) writing out the buffers to disk happens the same way, by traversing this list. During a chunk rotation the buffers are written to disk directly, while during a flushing operation, the buffers are instead written to the global buffers first, then the global buffers are written to disk. This minimizes the amount of disk IO which could result in holding buffer lock for too long while the owning thread may be waiting for it.  
  
 
 #### Data Structures
@@ -78,7 +95,7 @@ There is a linked list where each list node is “owned” by a single thread an
 Nodes are added to the list at the head and list traversal during flushing happens from the head to the tail. This means that adding to the list and traversal can happen concurrently as long as the lock on the head node is acquired before additions are made. 
 
 #### Cleanup
-When a thread exits, its buffer must be cleaned up. This cleanup was automatic when the buffers were stored as thread locals. The clean up now happens during a flush/chunk rotation while the linked list is being traversed. At each node of the linked list, the status of the thread is checked. If the thread is no longer alive, the node is unlinked and its memory is freed. When threads exit, they signal that their nodes are ready to be cleaned up by unsetting the node’s JFR buffer pointer. The buffer is also cleaned up at this time. This essentially acts as a dirty flag signaling that the node should be unlinked on the next list traversal (whether that be during a flush or chunk rotation). 
+When a thread exits, its buffer must be cleaned up. This cleanup was automatic when the buffers were stored as thread locals. The clean up now happens during a flush/chunk rotation while the linked list is being traversed. At each node of the linked list, the status of the thread is checked. If the thread is no longer alive, the node is unlinked and its memory is freed. When threads exit, they signal that their nodes are ready to be cleaned up by unsetting the node’s JFR buffer pointer. The buffer is also cleaned up at this time. This acts as a dirty flag signaling that the node should be unlinked on the next list traversal (whether that be during a flush or chunk rotation). 
 
 #### Concurrency Summary
 These are the cases where local buffer nodes need to be locked:
@@ -88,14 +105,13 @@ These are the cases where local buffer nodes need to be locked:
 
 ### Global Buffers
 
-Global event buffers are simpler to write to disk as they don’t belong to specific threads. Similar to the local buffers, there is a linked list for global buffers which contains list nodes of the same format. During a flush or chunk rotation this list is iterated and unflushed data is written to disk. The lock must be acquired during a flush to avoid races with working threads that may be trying to promote data from their local buffers to the global buffers.
+Global event buffers are simpler to write to disk since they don’t belong to specific threads. Similar to the local buffers, there is a linked list for global buffers which contains list nodes of the same format. During a flush or chunk rotation this list is iterated and unflushed data is written to disk. The lock must be acquired during a flush to avoid races with working threads that may be trying to promote data from their local buffers to the global buffers.
 
 #### Concurrency Summary
 These are the cases where a global buffer node needs to be locked:
 1. Flushing to disk during a flush point
 2. JFR background recorder thread has woken and is trying to write global buffers to disk
 3. Thread is attempting to promote data in its local buffer to a global buffer
-
 
 ---
 # Execution Sampler (method profiling)
@@ -138,16 +154,6 @@ Periodic events can be of 4 types specifiable via the JFR API annotation ie @Per
 
 The java level openJDK infrastructure is reused to periodically emit the events during chunk rotations and recording state changes. See PeriodicEvents#doChunkBegin  PeriodicEvents#doChunkEnd.
 
----
-# Thread Constant Pool Repository
-Valid as of Aug 29 GraalVM 23.1 and OpenJDK 21
-### Implementation
-Threads are registered when a recording begins, when a thread starts, and when virtual threads are mounted.  Threads must be re-registered when a chunk rotation happens (inside a VM operation). Particular care is taken to account for virtual threads because existing virtual threads may or may not be mounted at the time of chunk rotation.
-
-The thread constant pool is specially handled during chunk rotation. It is only written at chunk rotation (similar to the other pools) or at a flushpoint if it is dirty (contains new thread data).  This is done for simplicity.
-
-### OpenJDK
-The thread constant pool is written immediately after a new thread is started or any thread related data is changed. This is in the form of a thread checkpoint event. This event may only contain data pertaining to a single thread. This is different from SubstrateVM where thread constant pool data is bundled into a single larger write operation at chunk rotation. 
 
 ---
 # Thread locals
@@ -161,11 +167,6 @@ There are JFR hooks that run before and after a thread’s lifetime which set up
 The JFR event buffers are structured such that reading of flushed data and writing of new data can happen safely concurrently. Committed data is flushed from the flushed positon up to the committed position. New data is only written at the write position (which is always after the committed position).
 
 <img src=https://github.com/graalvm/mandrel/assets/35396843/4142fc7e-96ec-4332-809b-edf0b4247791 width="600"/>
-
----
-# Stack yellow zone
-
-Occasionally the yellow zone of the stack is made available to avoid fatal stack overflow exceptions in critical VM code (ie monitor code).  This is possible because it is known that there won’t be enough stack allocations to induce a stack overflow. 
 
 ---
 # Startup
