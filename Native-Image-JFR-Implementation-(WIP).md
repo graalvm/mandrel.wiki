@@ -1,17 +1,17 @@
 # Overview
 
-This document contains notes on how and why various components are implemented. It is not the goal of this document to be a complete lesson covering JFR from a high to low level. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The goal is for this to be a quick reference and good starting point to answer such questions. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. Each section may have subsections which are written with respect to the parent section. Subsections may not be unique across multiple parent sections. Parent sections are unique and ordered alphabetically.  A section may specify a date it is valid as of. This is the date the last edit to the section was made.
+This document contains information on how and why various components are implemented. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. Each section may have subsections which are written with respect to the parent section. Subsections may not be unique across multiple parent sections. Parent sections are unique and ordered alphabetically.  A section may specify the date the last edit to the section was made.
 
 ---
 # Chunks and file format
-Valid as of Aug 23 2023. 
+Edited March 20 2024. 
 
 ### Overview
-Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are truly independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  Most of the information in this section is true for both java and native mode.
+Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  Most of the information in this section is true for both java and native mode.
 ### Chunk storage
-Chunks are basically just files. These are stored on disk and their filenames are kept in a linked list.
+Chunks are essentially just compact binary files containing recording data. Chunks are kept in a JFR disk repository while the program is running. On Linux, the repository is in the `/tmp` directory. Chunk filenames are kept in a linked list. Operations involving accessing chunks in the disk repository, determining new chunk filenames, or dumping snapshots can be found in the Java-level JDK code. This code is reused in Native Image. 
 ### Chunk rotation
-Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via JfrRepository system. Chunk rotation occurs during a safepoint. A safepoint is necessary for multiple reasons:
+Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via the `JfrRepository` system. Chunk rotation occurs during a safepoint. A safepoint is necessary for multiple reasons:
 1. Thread local JFR buffers must be iterated and flushed to disk
 2. The epoch must advance without the risk of other threads attempting to emit events. Such events would have their data corrupted or divided across epochs. 
 <img src=https://github.com/graalvm/mandrel/assets/35396843/e2af28fd-25a0-4a89-875b-5773015fb1d3 width="600"/>
@@ -21,25 +21,33 @@ Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the
 Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc.
 ### JFR type IDs
 JFR typeIDs cannot be reused, even across chunks. These IDs are the unique identifiers assigned to constants in a constant pool (type repository, symbol repository, etc).
-### Dumping snapshots
-Snapshot dumps basically take all the chunk files and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
+### Dumping snapshots (.jfr files)
+Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
 
 ---
 # Constant pool Repositories
+Edited March 20 2024
 ### Overview
-SubstrateVM stores JFR constant pool data in various “repositories”. There is a method, thread, symbol, type, and stacktrace repository. 
-Alternating Epoch Data
+SubstrateVM stores JFR constant pool data in various “repositories”. There is a method, thread, symbol, type, and stacktrace repository.  
 
 ### Synchronization
-Write and read access is protected using a special kind of mutex called a VmMutex.  A VmMutex is essentially a preallocated mutex that does not allow for safepoints when locking and unlocking. It is created during the image build process. It also does not allocate. This is important because much JFR code must be uninterruptible. 
+Write and read access is protected using a special kind of mutex called a `VmMutex`.  A `VmMutex` is essentially a pre-allocated mutex that does not allow for safepoints when locking and unlocking. It is created during the image build process. It also does not allocate. This is important because much JFR code must be `uninterruptible` (which does not permit allocation). 
 
 ### Data Storage and Unique ID Management
-The constant pool data is kept in an unmanaged memory buffer. This buffer is the same as the JFR event data buffers, only its usage differs. Similar to the JFR event data buffers, a pointer tracks the last written position and a counter is kept to track the number of unflushed entries. This counter also provides the JFR ID for the next constant added to the pool.  When a JFR flush operation or chunk rotation occurs, the unflushed data of the buffer is written to the JFR disk repository and the buffer is reinitialized. When constant data is added to the repository it is written to the buffer in a similar fashion to how event data is written to the event data buffers.
+The constant pool data is kept in an unmanaged memory buffer. This buffer is the same as the JFR event data buffers, only its usage differs. Similar to the JFR event data buffers, a pointer tracks the last written position and a counter is kept to track the number of unflushed entries. This counter also provides the JFR ID for the next constant added to the pool. Some constant types do not require a counter to be maintained because they already have an intrinsic ID (thread ID).  When a JFR flush operation or chunk rotation occurs, the unflushed data of the buffer is written to the JFR disk repository and the buffer is reinitialized. When constant data is added to the repository it is written to the buffer in a similar fashion to how event data is written to the event data buffers.
 
-### Deduplication Tables
-The symbol, stacktrace, and method repositories also perform deduplication. This is accomplished by using an unmanaged memory hashtable. This table is protected by the same mutex used to protect the constant pool data buffer described above. Thread and type repositories get deduplication for free and so no table is kept. This is because threads already have an inherent unique identifier (thread ID). Types don’t need deduplication because they are managed separately using a map that is built at image build-time.   
+### Deduplication
+The symbol, stacktrace, and method repositories also perform deduplication. This is usually accomplished by using an unmanaged memory hashtable. This table is protected by the same mutex used to protect the constant pool data buffer described above. Thread and type repositories get deduplication for free and so no table is kept. This is because threads already have an inherent unique identifier (thread ID). Types don’t need deduplication because they are managed separately using a map that is built at image build-time.   
 
-After a chunk rotation the table must be cleared and reset to prepare for the next time it is used. However, the tables must persist through flush operations because flushes are done with respect to the current epoch, not the previous one. If table data is cleared after a flush operation, then successive flushes/rotations risk reusing JFR IDs already assigned during the current epoch (destroy uniqueness). This will corrupt the constant pool data.
+After a chunk rotation the table must be cleared and reset to prepare for the next time it is used. However, the tables must persist through flush operations because flushes are done with respect to the current epoch, not the previous one. If table data is cleared after a flush operation, then successive flushes/rotations risk reusing JFR IDs already assigned during the current epoch (eliminating uniqueness). This will corrupt the constant pool data.
+
+#### OpenJDK
+In hotspot, the deduplication is performed by setting JFR specific bits in the metaspace data for the various constant types: Klass/method/classloaders/package. The bit acts as a boolean flag indicating that some event data in a JFR buffer references this constant via a reference ID. Therefore, when it’s time to persist JFR data to disk, only the constants that are actually referenced get written. Even if multiple events reference the same constant, the bit needs to be only flipped once, and later the constant only needs to be written once.
+
+Some constant types don’t have metaspace data so cannot take advantage of the bit flipping scheme. One example of this is stack traces. In such cases a look-up table is instead used to track and deduplicate usages of each constant. 
+
+SubstrateVM is different from Hotspot because it doesn’t have a metaspace. Therefore the metaspace data bit tagging scheme used by hotspot doesn’t translate to Native Image. Instead, we can only use the look-up table approach for our constant pools. 
+
 
 ---
 # Event Streaming
