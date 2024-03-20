@@ -115,10 +115,19 @@ These are the cases where a global buffer node needs to be locked:
 
 ---
 # Execution Sampler (method profiling)
+Edited March 20 2024.
+
 ### Overview
 There are two execution samplers available in Native Image JFR, the recurring callback sampler and the async profiler. Prior to the 23.2 release the recurring callback sampler was default. After the 23.2 release, the async profiler is default (commit hash 8e58767f58860fdc73e42ecb23bb3c2e2a8be94e). The async profiler uses the SIGPROF signal. Both eventually report their stackraces through the jdk.ExecutionSample event.
+
+### Async Execution profiler
+This CPU profiler is enabled by default. Upon program startup, a signal handler is registered for the SIGPROF signal and `setitimer` is configured to send the signal at regular intervals. While running, when the SIGPROF signal is caught, a thread will be interrupted and enter the signal handler. The thread's stacktrace will be walked and stored in a pre-allocated sample buffer taken off a buffer queue. The buffers are processed later in batches at chunk rotations. Native frames from C++ libraries are skipped.
+
 ### Recurring Callback Samplers
 These use safepoint checks to decrement a count that approximates a period of time. Currently this is an issue for the JFR recurring callback method sampler because it results in safepoint bias. This is not an issue for the SIGPROF based sampler. 
+
+### JFR Execution Sampler in OpenJDK
+The OpenJDK JFR CPU profiler does not suffer from safepoint bias. However, it does not capture native stack frames. This means that whenever time is spent in VM-level code, it is ignored. This results in a significant sampling bias. Although native frames are skipped, Native Image does not suffer as much from the same problem because the VM-level code is written in Java. 
 
 ---
 # Java-level Event Writers
