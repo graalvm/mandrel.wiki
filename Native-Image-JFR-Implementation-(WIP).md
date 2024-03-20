@@ -103,7 +103,7 @@ These are the cases where local buffer nodes need to be locked:
 2. Thread has died and is cleaning up its buffer
 3. Thread is attempting to promote data in its local buffer to globals
 
-### Global Buffers
+### Flushing JFR Global Buffers
 
 Global event buffers are simpler to write to disk since they don’t belong to specific threads. Similar to the local buffers, there is a linked list for global buffers which contains list nodes of the same format. During a flush or chunk rotation this list is iterated and unflushed data is written to disk. The lock must be acquired during a flush to avoid races with working threads that may be trying to promote data from their local buffers to the global buffers.
 
