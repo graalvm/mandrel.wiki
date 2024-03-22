@@ -151,10 +151,13 @@ Creation of new event writers is done in C++ code in hotspot. Creation of new ev
 
 ---
 # Mirror / Java Level events
+Edited March 22 2024.
+
 ### Overview
-Most of these events we get “for free” from openJDK. They must be reimplemented only if the corresponding emission site in openJDK has been substituted. In which case the mirror event must be substituted as a target class and then used to instrument the appropriate code in SVM.  
-Old object sampler
-TODO
+Most of these events we get “for free” from openJDK. At image build time, we manually trigger class re-transformation by reflectively calling `JVM#retransformClasses`. This is done on all reachable Java level event types assignable from `jdk.internal.event.Event`.
+
+# Old object sampler
+//TODO
 
 ---
 # Periodic Events
