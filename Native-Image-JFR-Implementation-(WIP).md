@@ -79,8 +79,11 @@ A note on vocabulary: In the context of JFR data, “flush” can mean two diffe
 ### Flushing (Producer Component)
 There are two parts of the “producer” component that will be explained below: handling constant pools and handling JFR thread local buffers.
 
-### Constant pools
-// TODO
+### Flushing Constant pools
+Similar to a chunk rotation, flushing constant pools involves writing buffered data to the JFR disk repository from each of the different constant pool repositories. For each constant pool, the entire unmanaged memory buffer containing constant data is dumped and the buffer is reset. The only difference compared to a chunk rotation is that the deduplication table is not reset. This is  because after a flush point, the epoch remains the same so we cannot destroy the record of constants we have already written. 
+
+Additionally, we must lock each constant pool before we begin writing its data to prevent races with other threads. At chunk rotations we don't need to worry about concurrent modifications because chunk rotations happen in a VM operation. 
+
 ### Flushing JFR Thread Local Buffers
 The event data in JFR TLBs must be written to disk during the periodic flush operation. In both HotSpot and SubstrateVM writing the TLBs happens outside of a safepoint. In order to write out all the TLBs, the flushing thread must access the TLBs of other threads.  Accessing the thread locals of other threads outside safepoints is dangerous because those other threads may die at any time, resulting in a segfault when their thread locals are accessed. This is why special care must be taken to flush the event buffers.
 
