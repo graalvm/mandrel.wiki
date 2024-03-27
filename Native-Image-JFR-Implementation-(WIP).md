@@ -185,13 +185,15 @@ The JFR event buffers are structured such that reading of flushed data and writi
 
 ---
 # Startup
-Valid as of GraalVM 23.1 and JDK 21
+Edited March 27 2024
 
-JFR initialization happens in a method called createJFR(), this is invoked from OpenJDK java-level code (the method is named the same in OpenJDK and SubstrateVM). The call propagates to SubstrateVM internal JFR code via substitutions where it is handled. This is where the recorder thread is started, the chunkwriter initialized, and where the JFR in flight buffers are set up. The PlatformRecorder class is initialized (again) at runtime lazily at the OpenJDK java-level when the first recording is created (not necessarily started. While PlatformRecorder is initialized, createJFR() is called.
+JFR initialization begins when the first `Recording` is created (not necessarily started) at runtime. This will trigger the lazy creation and initialization of the `PlatformRecorder` singleton class in OpenJDK java-level code. When `PlatformRecorder` is initialized, `createJFR()` is called (the method is named the same in OpenJDK and SubstrateVM). The call propagates to SubstrateVM internal JFR code via substitutions where it is handled. This is where the recorder thread is started, the chunkwriter initialized, and where the JFR in flight buffers are set up.
 
-During native image build, a startup hook is registered to handle some JFR related bootstrapping tasks. Such tasks include registering periodic events via the JFR API, handling JFR command line arguments, and starting a JFR recording.
+During native image build, a startup hook is registered to handle some JFR related bootstrapping tasks. Such tasks include registering periodic events via the JFR API, handling JFR command line arguments, and creating/starting a JFR recording.
 
 Recordings can be created in ways other than via the command line at startup (ie via JMX or JFR API). However a recording created via the SubstrateVM startup hook will always be the first recording to be created and will result in createJFR() being called.
+
+Once the first recording is started, meta-events are created (events related to JFR itself). Such events include `jdk.ActiveSetting` and `jdk.ActiveRecording`. This happens in OpenJDK java-level code `writeMetaEvents()`.
 
 ---
 # Throttler
