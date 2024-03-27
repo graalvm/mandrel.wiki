@@ -195,6 +195,8 @@ Recordings can be created in ways other than via the command line at startup (ie
 
 Once the first recording is started, meta-events are created (events related to JFR itself). Such events include `jdk.ActiveSetting` and `jdk.ActiveRecording`. This happens in OpenJDK java-level code `writeMetaEvents()`.
 
+It is possible that JFR misses recording some events because it is too slow to start up. For example, in some contrived cases, JFR starts recording at GC ID greater than 0 (so it misses some GC events). The primary goal of JFR is continuous monitoring and providing info in the event of a crash. So it's more intended for longer running applications (at least in OpenJDK) and not meant to capture data immediately at start-up. This is likely the reason that it's so lenient with start up time. 
+
 ---
 # Throttler
 Valid as of As of JDK 21+31
