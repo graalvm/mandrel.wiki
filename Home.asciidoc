@@ -50,7 +50,8 @@ The community version matrix is subject to change at any time.
  3.9.x + 
 3.10.x | 23.1.x.x 
 |  3.9.x + 
-3.10.x  | 24.0.x.x (Preview ⚠️, non-LTS JDK 22)
+3.10.x  | 23.1.x.x +
+24.0.x.x (Preview ⚠️, non-LTS JDK 22)
 |===
 
 == Mandrel's Conventions
