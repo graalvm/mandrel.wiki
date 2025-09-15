@@ -123,8 +123,9 @@ These are the cases where a global buffer node needs to be locked:
 3. Thread is attempting to promote data in its local buffer to a global buffer
 
 ---
-# Java EventWriter
+# EventWriter
 Edited September 15 2025.
+
 The Java `jdk.jfr.internal.event.EventWriter` is more complicated than the native event writer since it must interface between the Java-level JDK code and the VM-level JFR components. Interestingly, many Java fields of the EventWriter class get written by the VM at the VM level. This is how the VM-level JFR components communicate back up to the Java level EventWriter code. 
 
 The Java EventWriter uses buffers maintained at the VM-level. Similar to the native buffers, there is one Java event buffer per platform thread (kept as thread locals). To write event data to these buffers, the EventWriter uses `Unsafe` and maintains a pointer (a simple long) to the write position. This pointer may be updated upon calling `JVM.commit(long)`, which updates the JFR buffer position pointers. The current position pointer can also be updated when the buffer is flushed when the EventWriter code calls `JVM.flush`. When this happens, the VM will directly manipulate the current position pointer of the Java object `EventWriter.currentPosition`.
