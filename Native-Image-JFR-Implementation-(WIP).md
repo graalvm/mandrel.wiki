@@ -1,6 +1,6 @@
 # Overview
 
-This document contains information on how and why various components are implemented. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may or may not contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. Each section may have subsections which are written with respect to the parent section. Subsections may not be unique across multiple parent sections. Parent sections are unique and ordered alphabetically.  A section may specify the date the last edit to the section was made.
+This document contains information on how and why various components are implemented. Users of this document should already be somewhat familiar with JFR and use this document to answer specific questions about how JFR is implemented in SubstrateVM. The content of this document will be updated and expanded as time goes by and changes are made to the code. Each section may contain an overview which, unless otherwise stated, is information that applies to both Java and native mode implementations. All other sections, unless otherwise stated and apart from the occasional "OpenJDK" section, apply only to substrateVM. Each section may have subsections which correspond to the parent section. Subsections may not be unique across multiple parent sections. Parent sections are unique and ordered alphabetically.  A section may specify the date the last edit to the section was made.
 
 ---
 # Chunks and file format
@@ -28,6 +28,11 @@ Each chunk will have its own metadata event (JFR files consisting of multiple ch
 JFR typeIDs cannot be reused, even across chunks. These IDs are the unique identifiers assigned to constants in a constant pool (type repository, symbol repository, etc).
 ### Dumping snapshots (.jfr files)
 Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
+
+---
+# Connection between JDK and VM level JFR code 
+Edited September 15 2025. 
+JFR has both JDK Java-level and VM-level components. The Java-level components are in `jdk.jfr` and interface with the JFR API, JFR consumer, and other developer facing features. The VM-level code handles things such as the JFR event buffers, constant pools, and operation such as chunk rotations. Generally, all of the important data and state that JFR saves is kept at the VM-level. When the Java-level JFR components need to access state and data, they will call down to the VM-level components. The class `jdk.jfr.internal.JVM` is the entry point for downcalls from Java to the VM. In OpenJDK this is done via JNI. 
 
 ---
 # Constant pool Repositories
@@ -117,6 +122,17 @@ These are the cases where a global buffer node needs to be locked:
 3. Thread is attempting to promote data in its local buffer to a global buffer
 
 ---
+# Java EventWriter
+Edited September 15 2025.
+The Java EventWriter is more complicated than the native event writer since it must interface between the Java-level JDK code and the VM-level JFR components. 
+
+notified
+
+event writer sharing
+
+how does it write data to native buffer
+
+---
 # Execution Sampler (method profiling)
 Edited March 20 2024.
 
@@ -172,11 +188,14 @@ The java level openJDK infrastructure is reused to periodically emit the events 
 
 ---
 # Thread locals
-Valid as of GraalVM 23.0
+Edited September 15 2025
+Valid as of GraalVM 25.0
+
 ### Virtual Threads
 Only carrier threads have fast thread locals.  Virtual threads share thread locals, but careful handling must be done so that the data is fresh (ie. when dealing with the Java Event Writer). 
 ### JFR Buffers 
-There are JFR hooks that run before and after a thread’s lifetime which set up and tear down its thread locals. Each platform thread has its own Java event buffer and native event buffer. They must be separate because we are reusing the java level infrastructure (EventWriter) and concurrent writes at the Java and native level could destroy each other. Virtual threads can use the JFR buffers of their carrier threads without issue. 
+There are JFR hooks that run before and after a thread’s lifetime which set up and tear down its thread locals. Each platform thread has its own Java event buffer and native event buffer. The Java event buffer stores data from Java-level JFR events. This includes user custom events created with the JFR API and built-in JFR JDK events such as `jdk.ThreadSleep`. The native event buffer stores data from VM-level events such as `jdk.JavaMonitorEnter`. These buffers must be separate because we are reusing the java level infrastructure (EventWriter) and concurrent writes at the Java and native level could otherwise destroy each other. Virtual threads can use the JFR buffers of their carrier threads without issue. 
+
 
 #### Buffer structure and concurrency
 The JFR event buffers are structured such that reading of flushed data and writing of new data can happen safely concurrently. Committed data is flushed from the flushed positon up to the committed position. New data is only written at the write position (which is always after the committed position).
