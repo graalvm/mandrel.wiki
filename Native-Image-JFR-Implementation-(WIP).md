@@ -240,3 +240,9 @@ JFR traceIDs are not reused, even across chunks. These IDs are the unique identi
 
 ### Implementation
 The JFR TraceID map contains all the JFR traceIDs which are really just the class type IDs reused. These IDs are used again in the constant pool repositories. The map size is determined during image build and is set to be the highest class type ID in DynamicHub. Each entry in the map is a series of flag bits describing whether the class used in the previous and current epoch. The “used current epoch” bit is set when an event emission puts a class into the event data.
+
+### `JVM.getTypeId(String)`
+Returns an identifier for JFR specific types. SubstrateVM does not need to implement this because this is only called when setting up JFR during build time. In Hotspot this is implemented by returning hardcoded mappings from string to long.
+
+### `JVM.getTypeId(Class)`
+Returns a unique ID for this klass. In SubstrateVM we just query our JFR trace ID map. This is only ever called on klasses (who's traceIDs are calculated up front and remain constant afterward).
