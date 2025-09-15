@@ -24,8 +24,7 @@ Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the
 
 ### Metadata
 Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc.
-### JFR type IDs
-JFR typeIDs cannot be reused, even across chunks. These IDs are the unique identifiers assigned to constants in a constant pool (type repository, symbol repository, etc).
+
 ### Dumping snapshots (.jfr files)
 Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
 
@@ -233,5 +232,11 @@ The code resides in the JfrThrottler class as well as the AdaptiveSampler class.
 
 ---
 # TraceID
+Edited September 15 2025
+
+It is important to note that JFR "TypeID" and JFR "TraceID" are slightly different things. JFR Types are specified in the metadata xml file and are only used by JFR to define its internal types. TraceIDs, (confusingly also sometimes referred to as Type IDs) are for every klass. TraceIDs are used to identify klasses (and other things like Packages and Strings) for deduplication. 
+
+JFR traceIDs are not reused, even across chunks. These IDs are the unique identifiers assigned to constants in a constant pool (type repository, symbol repository, etc). This is does not mean that constant pools must store constants between epochs (they can be fully wiped). However, it means we need something like a monotonically increasing counter to assign IDs from, that does not get reset between epochs.
+
 ### Implementation
-The JFR TraceID map contains all the JFR traceIDs which are really just the class type IDs reused. The map size is determined during image build and is set to be the highest class type ID in DynamicHub. Each entry in the map is a series of flag bits describing whether the class used in the previous and current epoch. The “used current epoch” bit is set when an event emission puts a class into the event data.
+The JFR TraceID map contains all the JFR traceIDs which are really just the class type IDs reused. These IDs are used again in the constant pool repositories. The map size is determined during image build and is set to be the highest class type ID in DynamicHub. Each entry in the map is a series of flag bits describing whether the class used in the previous and current epoch. The “used current epoch” bit is set when an event emission puts a class into the event data.
