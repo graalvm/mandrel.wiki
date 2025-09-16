@@ -28,6 +28,8 @@ Each chunk will have its own metadata event (JFR files consisting of multiple ch
 ### Dumping snapshots (.jfr files)
 Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
 
+Chunks added and stored in chronological order (see `PlatformRecording.appendChunk(RepositoryChunk)`. Each recording keeps a linked list of its own chunks. When dumping, the list is iterated and chunks are added to the snapshot file in chronological order.
+
 ---
 # Connection between JDK and VM level JFR code 
 Edited September 15 2025. 
