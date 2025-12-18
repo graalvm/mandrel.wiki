@@ -4,10 +4,11 @@ This document contains information on how and why various components are impleme
 
 ---
 # Chunks and file format
-Edited March 20 2024. 
+Edited December 18 2025. 
 
 ### Overview
-Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  Most of the information in this section is true for both java and native mode.
+Events and constant pool data is written to disk (and out of process memory) in discrete lumps called chunks. Chunks are independent. Two JFR files (which consist of chunks) can be concatenated to form a new JFR file.  The information in this section is true for *both Native Image and OpenJDK*.
+
 ### Chunk File Format
 Each chunk is fully self-contained and has 4 sections.The event data section is where the core event data goes, the constant pools are where constants are put, and the metadata section describes how the event data section is laid out. The constant pool and metadata sections are required to be able to interpret the event data section.
 
@@ -15,6 +16,7 @@ Each chunk is fully self-contained and has 4 sections.The event data section is 
 
 ### Chunk storage
 Chunks are essentially just compact binary files containing recording data. Chunks are kept in a JFR disk repository while the program is running. On Linux, the repository is in the `/tmp` directory. Chunk filenames are kept in a linked list. Operations involving accessing chunks in the disk repository, determining new chunk filenames, or dumping snapshots can be found in the Java-level JDK code. This code is reused in Native Image. 
+
 ### Chunk rotation
 Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the periodic task if it has been previously evaluated to be required. Evaluation basically means we check whether the amount written to a chunk is more than the max chunk size (12MB default). Chunks are written to disk via the `JfrRepository` system. Chunk rotation occurs during a safepoint. A safepoint is necessary for multiple reasons:
 1. Thread local JFR buffers must be iterated and flushed to disk
@@ -23,10 +25,10 @@ Chunk rotation is managed by the JFR periodic thread. Chunks are rotated via the
 
 
 ### Metadata
-Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc.
+Each chunk will have its own metadata event (JFR files consisting of multiple chunks will have multiple metadata events). Events have an "eventID". The metadata contains matching “eventID”s that describe how to read each type of event. The metadata includes event names, field layouts, etc. Metadata size is non-trivial. One of the advantages of JFR event streaming is that metatdata does not need to be included for every piece of streamed data. 
 
 ### Dumping snapshots (.jfr files)
-Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot.
+Snapshot dumps take all the chunk files available in the disk repository and copy them to a single file the user can access. When a user requests a dump, firstly, a chunk rotation is done to write everything in-flight to disk, then the linked list of chunks is traversed and written to a snapshot. This is all done in Java code at the JDK level (opposed to emergency dumps which are done in C++ at the VM level).
 
 Chunks added and stored in chronological order (see `PlatformRecording.appendChunk(RepositoryChunk)`. Each recording keeps a linked list of its own chunks. When dumping, the list is iterated and chunks are added to the snapshot file in chronological order.
 
