@@ -177,10 +177,12 @@ Creation of new event writers is done in C++ code in hotspot. Creation of new ev
 
 ---
 # Mirror / Java Level events
-Edited March 22 2024.
+Edited December 18 2025.
 
 ### Overview
-Most of these events we get “for free” from openJDK. At image build time, we manually trigger class re-transformation by reflectively calling `JVM#retransformClasses`. This is done on all reachable Java level event types assignable from `jdk.internal.event.Event`.
+"Mirror" events are events implemented at the Java JDK level (not in the HotspotVM/SubstrateVM). They are also not events implemented through bytecode instrumentation. They are implemented by directly instrumenting relevant code with JFR event emission hooks.  
+
+Native Image can reuse most of these events' implementations “for free” from OpenJDK. At image build time, we manually trigger class re-transformation by reflectively calling `JVM#retransformClasses`. This is done on all reachable Java level event types assignable from `jdk.internal.event.Event`.
 
 # Old object sampler
 //TODO
