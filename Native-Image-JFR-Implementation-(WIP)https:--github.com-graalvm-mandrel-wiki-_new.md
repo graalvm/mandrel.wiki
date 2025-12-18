@@ -41,9 +41,11 @@ This information is true for both OpenJDK and Native Image. JFR has both JDK Jav
 
 ---
 # Constant pool Repositories
-Edited March 20 2024
+Edited December 18 2025
 ### Overview
-SubstrateVM stores JFR constant pool data in various “repositories”. There is a method, thread, symbol, type, and stacktrace repository.  
+Both Hotspot and SubstrateVM use constant pool repositories to store and deduplicate constant values (stack traces, symbols, etc) used during the epoch.  These repositories are flushed at flushpoint and chunk rotations along with event data. 
+
+The following information in this section relates to Native Image *unless otherwise specified*. SubstrateVM stores JFR constant pool data in various “repositories”. There is a method, thread, symbol, type, and stacktrace repository.  
 
 ### Synchronization
 Write and read access is protected using a special kind of mutex called a `VmMutex`.  A `VmMutex` is essentially a pre-allocated mutex that does not allow for safepoints when locking and unlocking. It is created during the image build process. It also does not allocate. This is important because much JFR code must be `uninterruptible` (which does not permit allocation). 
