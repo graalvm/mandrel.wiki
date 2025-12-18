@@ -182,14 +182,14 @@ Most of these events we get “for free” from openJDK. At image build time, we
 //TODO
 
 ---
-# Periodic Events
+# Periodic Events in SubstrateVM
 Valid as of JDK 21+34 (Aug 22 2023)
 ### Overview 
-Periodic events are implemented at the Java level by defining two custom events EndChunkNativePeriodicEvents and EveryChunkNativePeriodicEvents.  These events don’t actually ever get written to disk/buffers, and instead are actually used to group together multiple events (which do in fact get used).  They are registered in a start-up hook using FlightRecorder#addPeriodicEvent. 
+In SubstrateVM, periodic events are implemented at the Java level by defining two custom events `EndChunkNativePeriodicEvents` and `EveryChunkNativePeriodicEvents`.  These events don’t actually ever get written to disk/buffers, and instead are used to group together multiple events (which do in fact get used).  They are registered in a start-up hook using FlightRecorder#addPeriodicEvent. 
 
 Periodic events can be of 4 types specifiable via the JFR API annotation ie @Period(value = "endChunk"). The types are “everyChunk”, “beginChunk”, “endChunk”, “period”. Under the hood, there “everychunk” is really just the union of “beginChunk” and “endChunk”.
 
-The java level openJDK infrastructure is reused to periodically emit the events during chunk rotations and recording state changes. See PeriodicEvents#doChunkBegin  PeriodicEvents#doChunkEnd.
+The Java level OpenJDK infrastructure is reused to periodically emit the events during chunk rotations and recording state changes. See PeriodicEvents#doChunkBegin  PeriodicEvents#doChunkEnd.
 
 
 ---
