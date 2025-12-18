@@ -34,10 +34,10 @@ Chunks added and stored in chronological order (see `PlatformRecording.appendChu
 
 ---
 # Connection between JDK and VM level JFR code 
-Edited September 15 2025. 
+Edited December 18 2025. 
 
 
-JFR has both JDK Java-level and VM-level components. The Java-level components are in `jdk.jfr` and interface with the JFR API, JFR consumer, and other outward facing features. The VM-level code handles things such as the JFR event buffers, constant pools, and operation such as chunk rotations. Generally, all of the important data and state that JFR saves is kept at the VM-level. When the Java-level JFR components need to access state and data, they will call down to the VM-level components. The class `jdk.jfr.internal.JVM` is the entry point for downcalls from Java to the VM. In OpenJDK this is done via JNI. 
+This information is true for both OpenJDK and Native Image. JFR has both JDK Java-level and VM-level components. The Java-level components are in `jdk.jfr` and interface with the JFR API, JFR consumer, and other outward facing features. The VM-level code handles things such as the JFR event buffers, constant pools, and operation such as chunk rotations. Generally, all of the important data and state that JFR saves is kept at the VM-level. When the Java-level JFR components need to access state and data, they will call down to the VM-level components. The class `jdk.jfr.internal.JVM` is the entry point for downcalls from Java to the VM. In OpenJDK this is done via JNI. 
 
 ---
 # Constant pool Repositories
