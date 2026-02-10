@@ -63,6 +63,10 @@ The community version matrix is subject to change at any time.
 24.1.x.x (Preview ⚠️, non-LTS JDK 23)
 | 3.21.x | 23.1.x.x +
 24.2.x.x (Preview ⚠️, non-LTS JDK 24)
+| 3.27.x +
+3.20.x +
+3.15 | 23.1.10.0 (JDK 21, LTS)
+| 3.31.x | 25.0.2.0 (JDK 25, LTS)
 |===
 
 == Mandrel's Conventions
